@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Editar página — Compêndio</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/wk.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const RAW_ID = new URLSearchParams(window.location.search).get('id');
+    let pageId = RAW_ID ? Number(RAW_ID) : null;
+    let tab = 0;
+    let preview = false;
+    let loaded = false;
+
+    const existing = () => (pageId !== null ? Query.pageById(WK.get().pages, pageId) : undefined);
+
+    const INPUT = 'focus-ring h-10 w-full rounded-lg border border-themed bg-transparent px-3 text-sm text-body';
+    const LABEL = 'block text-sm font-medium text-heading';
+
+    window.renderPage = function () {
+      const t = UI.t;
+      const st = WK.get();
+
+      if (!loaded) {
+        const page = existing();
+        if (page) WKEditor.loadFrom(page);
+        else WKEditor.startNew(st.spaces[0] && st.spaces[0].id);
+        loaded = true;
+      }
+
+      const page = existing();
+      document.title = (page ? page.title : t('editor.newTitle')) + ' · ' + t('brand');
+
+      document.getElementById('page').innerHTML =
+        '<div id="editor-head"></div><div class="surface-card rounded-2xl border p-5 md:p-6"><div id="editor-tabs"></div></div>';
+
+      renderHead();
+      renderTabs();
+    };
+
+    // ---- Cabeçalho -------------------------------------------------------
+    function renderHead() {
+      const t = UI.t, icon = UI.icon;
+      const page = existing();
+      const draft = WKEditor.get();
+
+      const action =
+        '<div class="flex flex-wrap items-center gap-2">' +
+        (WKEditor.isDirty() ? UI.badge(t('editor.unsaved'), 'warning') : '') +
+        (page ? UI.staleBadge(page) : '') +
+        UI.pagePill(draft.status) +
+        '<button type="button" data-save class="inline-flex h-10 items-center gap-2 rounded-lg border border-themed px-4 text-sm font-medium text-body transition hover:bg-gray-50 dark:hover:bg-gray-800">' +
+        icon('check', { size: 16 }) + t('common.save') + '</button>' +
+        '<button type="button" data-publish class="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white transition hover:bg-brand-600">' +
+        icon('rocket', { size: 16 }) + t('editor.publish') + '</button></div>';
+
+      const head = document.getElementById('editor-head');
+      head.innerHTML = UI.pageHeader({
+        title: page ? page.title : t('editor.newTitle'),
+        subtitle: page ? 'pagina.html?slug=' + page.slug : t('editor.newSubtitle'),
+        crumbs: [
+          { label: t('appNav.pages'), href: 'app-paginas.html', icon: 'file-text' },
+          { label: page ? t('editor.editTitle') : t('editor.newTitle') },
+        ],
+        action: action,
+      });
+
+      head.querySelector('[data-save]').addEventListener('click', () => save());
+      head.querySelector('[data-publish]').addEventListener('click', () => save('publicada'));
+    }
+
+    // ---- Abas ------------------------------------------------------------
+    function renderTabs() {
+      const t = UI.t;
+      const items = [
+        { label: t('editor.tabs.content'), icon: 'file-text', content: contentTab() },
+        { label: t('editor.tabs.publish'), icon: 'settings', content: publishTab() },
+        { label: t('editor.tabs.history'), icon: 'clock', content: historyTab() },
+      ];
+      document.getElementById('editor-tabs').innerHTML = UI.tabs(items, tab);
+      if (tab === 0) bindContentTab();
+      else if (tab === 1) bindPublishTab();
+      else bindHistoryTab();
+    }
+
+    window.onTabChange = function (index) {
+      tab = index;
+      renderTabs();
+    };
+
+    // ---- Aba: Conteúdo ---------------------------------------------------
+    function contentTab() {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const draft = WKEditor.get();
+      const toc = Query.tocFromBlocks(draft.blocks);
+
+      return (
+        '<div class="space-y-5">' +
+        '<label class="block space-y-1.5"><span class="' + LABEL + '">' + t('editor.fields.title') + '</span>' +
+        '<input data-draft="title" value="' + esc(draft.title) + '" class="' + INPUT + ' text-base font-semibold" placeholder="' + t('editor.fields.titlePlaceholder') + '"/></label>' +
+        '<div class="grid gap-5 sm:grid-cols-2">' +
+        '<label class="block space-y-1.5"><span class="' + LABEL + '">' + t('editor.fields.slug') + '</span>' +
+        '<input data-draft="slug" value="' + esc(draft.slug) + '" class="' + INPUT + '" placeholder="minha-pagina"/></label>' +
+        '<label class="block space-y-1.5"><span class="' + LABEL + '">' + t('editor.fields.summary') + '</span>' +
+        '<input data-draft="summary" value="' + esc(draft.summary) + '" class="' + INPUT + '" placeholder="' + t('editor.fields.summaryPlaceholder') + '"/></label>' +
+        '</div>' +
+        '<label class="block space-y-1.5"><span class="' + LABEL + '">' + t('editor.fields.excerpt') + '</span>' +
+        '<textarea data-draft="excerpt" rows="2" class="focus-ring w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-body" placeholder="' + t('editor.fields.excerptPlaceholder') + '">' + esc(draft.excerpt) + '</textarea></label>' +
+        '<div><div class="flex flex-wrap items-center justify-between gap-2">' +
+        '<p class="' + LABEL + '">' + t('editor.fields.body') + '</p>' +
+        '<button type="button" data-preview class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-themed px-3 text-xs font-medium text-body">' +
+        icon(preview ? 'edit' : 'eye', { size: 13 }) + t(preview ? 'editor.backToEdit' : 'editor.preview') + '</button></div>' +
+        '<p class="mt-1 text-xs text-muted" data-body-hint>' +
+        t('editor.bodyHint', { blocks: draft.blocks.length, headings: toc.length, minutes: Query.readingMinutes(draft) }) + '</p>' +
+        '<div class="mt-3">' +
+        (preview
+          ? '<div class="rounded-xl border border-themed p-5">' + UI.pageBody(draft.blocks, false) + '</div>'
+          : '<div id="block-editor"></div>') +
+        '</div></div></div>'
+      );
+    }
+
+    function bindContentTab() {
+      const panel = document.querySelector('[data-tab-panel]');
+
+      panel.querySelectorAll('[data-draft]').forEach(function (el) {
+        el.addEventListener('input', function () {
+          const field = el.getAttribute('data-draft');
+          const patch = {};
+          patch[field] = el.value;
+          // Digitar o título preenche o endereço enquanto ele estiver vazio.
+          if (field === 'title' && !WKEditor.get().slug) patch.slug = Query.slugify(el.value);
+          if (field === 'slug') patch.slug = Query.slugify(el.value);
+          WKEditor.patch(patch);
+          renderHead();
+        });
+      });
+
+      panel.querySelector('[data-preview]').addEventListener('click', function () {
+        preview = !preview;
+        renderTabs();
+      });
+
+      if (preview) return;
+
+      UI.mountBlockEditor(document.getElementById('block-editor'), {
+        getBlocks: () => WKEditor.get().blocks,
+        onChange: (i, block) => WKEditor.setBlock(i, block),
+        onAdd: (block) => WKEditor.addBlock(block),
+        onRemove: (i) => WKEditor.removeBlock(i),
+        onMove: (i, dir) => WKEditor.moveBlock(i, dir),
+        afterChange: function () {
+          const draft = WKEditor.get();
+          const hint = panel.querySelector('[data-body-hint]');
+          if (hint)
+            hint.textContent = UI.t('editor.bodyHint', {
+              blocks: draft.blocks.length,
+              headings: Query.tocFromBlocks(draft.blocks).length,
+              minutes: Query.readingMinutes(draft),
+            });
+          renderHead();
+        },
+      });
+    }
+
+    // ---- Aba: Publicação -------------------------------------------------
+    function publishTab() {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const st = WK.get();
+      const draft = WKEditor.get();
+      const page = existing();
+      const parents = Query.possibleParents(st.pages, { id: page ? page.id : null, spaceId: draft.spaceId });
+
+      const opt = (value, label, selected) =>
+        '<option value="' + esc(value) + '"' + (selected ? ' selected' : '') + '>' + esc(label) + '</option>';
+
+      return (
+        '<div class="max-w-xl space-y-5">' +
+        '<div class="grid gap-5 sm:grid-cols-2">' +
+        '<label class="block space-y-1.5"><span class="' + LABEL + '">' + t('editor.fields.space') + '</span>' +
+        '<select data-field="spaceId" class="' + INPUT + '">' +
+        st.spaces.map((s) => opt(s.id, s.name, s.id === draft.spaceId)).join('') + '</select></label>' +
+        '<label class="block space-y-1.5"><span class="' + LABEL + '">' + t('editor.fields.parent') + '</span>' +
+        '<select data-field="parentId" class="' + INPUT + '">' +
+        opt('', t('editor.fields.noParent'), draft.parentId === null) +
+        parents.map((p) => opt(p.id, p.title, p.id === draft.parentId)).join('') + '</select></label>' +
+        '</div>' +
+        '<div class="space-y-1.5"><span class="' + LABEL + '">' + t('editor.fields.tags') + '</span>' +
+        '<div class="flex gap-2"><input data-tag-input class="' + INPUT + '" placeholder="' + t('editor.fields.tagsPlaceholder') + '"/>' +
+        '<button type="button" data-tag-add class="h-10 shrink-0 rounded-lg border border-themed px-4 text-sm font-medium text-body">' + t('common.add') + '</button></div>' +
+        '<div class="flex flex-wrap gap-2 pt-2">' +
+        draft.tags.map((tag) => '<button type="button" data-tag-remove="' + esc(tag) + '">' + UI.badge(esc(tag), 'gray', { icon: 'x' }) + '</button>').join('') +
+        '</div></div>' +
+        '<div class="grid gap-5 sm:grid-cols-2">' +
+        '<label class="block space-y-1.5"><span class="' + LABEL + '">' + t('editor.fields.status') + '</span>' +
+        '<select data-field="status" class="' + INPUT + '">' +
+        ['rascunho', 'publicada', 'revisar'].map((s) => opt(s, t('pageStatuses.' + s), s === draft.status)).join('') + '</select></label>' +
+        '<label class="block space-y-1.5"><span class="' + LABEL + '">' + t('editor.fields.owner') + '</span>' +
+        '<select data-field="authorId" class="' + INPUT + '">' +
+        st.members.map((m) => opt(m.id, m.name, m.id === draft.authorId)).join('') + '</select></label>' +
+        '</div>' +
+        '<div class="grid gap-5 sm:grid-cols-2">' +
+        '<label class="block space-y-1.5"><span class="' + LABEL + '">' + t('editor.fields.reviewEvery') + '</span>' +
+        '<select data-field="reviewEveryDays" class="' + INPUT + '">' +
+        [30, 60, 90, 120, 180, 365].map((d) => opt(d, t('editor.fields.everyDays', { count: d }), d === draft.reviewEveryDays)).join('') +
+        '</select></label>' +
+        '<label class="block space-y-1.5"><span class="' + LABEL + '">' + t('editor.fields.lastReviewed') + '</span>' +
+        '<input type="date" data-field="lastReviewedAt" value="' + esc(draft.lastReviewedAt.slice(0, 10)) + '" class="' + INPUT + '"/></label>' +
+        '</div>' +
+        (page
+          ? '<div class="rounded-xl border border-themed p-4"><div class="flex flex-wrap items-center justify-between gap-3"><div>' +
+            '<p class="text-sm font-medium text-heading">' + t('editor.reviewBox') + '</p>' +
+            '<p class="mt-1 text-xs text-muted">' +
+            t('editor.reviewNext', { days: Query.daysUntilReview(page), date: UI.fmtDate(page.lastReviewedAt) }) + '</p></div>' +
+            '<button type="button" data-mark-reviewed class="inline-flex h-9 items-center gap-2 rounded-lg border border-themed px-3 text-sm font-medium text-body transition hover:bg-gray-50 dark:hover:bg-gray-800">' +
+            icon('check-circle', { size: 15 }) + t('reviews.markReviewed') + '</button></div></div>'
+          : '') +
+        (page
+          ? '<button type="button" data-remove class="inline-flex h-10 items-center gap-2 rounded-lg border border-error-200 px-4 text-sm font-medium text-error-600 transition hover:bg-error-50 dark:border-error-500/30 dark:hover:bg-error-500/10">' +
+            icon('trash', { size: 15 }) + t('pagesAdmin.remove') + '</button>'
+          : '') +
+        '</div>'
+      );
+    }
+
+    function bindPublishTab() {
+      const t = UI.t;
+      const panel = document.querySelector('[data-tab-panel]');
+
+      panel.querySelectorAll('[data-field]').forEach(function (el) {
+        el.addEventListener('change', function () {
+          const field = el.getAttribute('data-field');
+          if (field === 'spaceId') WKEditor.patch({ spaceId: Number(el.value), parentId: null });
+          else if (field === 'parentId') WKEditor.patch({ parentId: el.value ? Number(el.value) : null });
+          else if (field === 'authorId') WKEditor.patch({ authorId: Number(el.value) });
+          else if (field === 'reviewEveryDays') WKEditor.patch({ reviewEveryDays: Number(el.value) });
+          else if (field === 'lastReviewedAt') WKEditor.patch({ lastReviewedAt: new Date(el.value).toISOString() });
+          else WKEditor.patch({ status: el.value });
+          renderTabs();
+          renderHead();
+        });
+      });
+
+      const tagInput = panel.querySelector('[data-tag-input]');
+      const addTag = function () {
+        const value = tagInput.value.trim();
+        const draft = WKEditor.get();
+        if (!value || draft.tags.indexOf(value) !== -1) return;
+        WKEditor.patch({ tags: draft.tags.concat([value]) });
+        renderTabs();
+        renderHead();
+      };
+      tagInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          addTag();
+        }
+      });
+      panel.querySelector('[data-tag-add]').addEventListener('click', addTag);
+      panel.querySelectorAll('[data-tag-remove]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const tag = btn.getAttribute('data-tag-remove');
+          WKEditor.patch({ tags: WKEditor.get().tags.filter((x) => x !== tag) });
+          renderTabs();
+          renderHead();
+        });
+      });
+
+      const mark = panel.querySelector('[data-mark-reviewed]');
+      if (mark)
+        mark.addEventListener('click', function () {
+          const page = existing();
+          WK.markReviewed(page.id);
+          WKEditor.patch({ lastReviewedAt: new Date().toISOString() });
+          UI.notify(t('reviews.marked'), 'success');
+          renderPage();
+        });
+
+      const remove = panel.querySelector('[data-remove]');
+      if (remove)
+        remove.addEventListener('click', function () {
+          WK.removePage(existing().id);
+          UI.notify(t('pagesAdmin.removed'), 'success');
+          window.location.href = 'app-paginas.html';
+        });
+    }
+
+    // ---- Aba: Histórico --------------------------------------------------
+    function historyTab() {
+      const page = existing();
+      if (!page) return '<p class="text-sm text-muted">' + UI.t('history.newPage') + '</p>';
+      return '<div id="history"></div>';
+    }
+
+    function bindHistoryTab() {
+      const page = existing();
+      if (!page) return;
+      const st = WK.get();
+      UI.mountVersionHistory(document.getElementById('history'), {
+        revisions: Query.revisionsOfPage(st.revisions, page.id),
+        current: page.blocks,
+        members: st.members,
+        onRestore: function (revisionId) {
+          WK.restoreRevision(revisionId);
+          const restored = Query.pageById(WK.get().pages, page.id);
+          if (restored) WKEditor.loadFrom(restored);
+          UI.notify(UI.t('history.restored'), 'success');
+          renderPage();
+        },
+      });
+    }
+
+    // ---- Salvar ----------------------------------------------------------
+    function save(status) {
+      const t = UI.t;
+      const draft = WKEditor.get();
+      const slug = draft.slug || Query.slugify(draft.title) || 'pagina-' + Date.now();
+      const nextStatus = status || draft.status;
+      const payload = {
+        title: draft.title || t('editor.untitled'),
+        slug: slug,
+        spaceId: draft.spaceId,
+        parentId: draft.parentId,
+        blocks: draft.blocks,
+        excerpt: draft.excerpt,
+        tags: draft.tags,
+        status: nextStatus,
+        authorId: draft.authorId,
+        reviewEveryDays: draft.reviewEveryDays,
+        lastReviewedAt: draft.lastReviewedAt,
+      };
+
+      const page = existing();
+      if (page) {
+        WK.updatePage(page.id, payload, draft.summary || t('editor.defaultSummary'));
+        WKEditor.patch({ status: nextStatus, summary: '' });
+        UI.notify(t('editor.saved'), 'success');
+      } else {
+        const created = WK.addPage(payload);
+        pageId = created.id;
+        window.history.replaceState(null, '', 'app-pagina.html?id=' + created.id);
+        WKEditor.loadFrom(created);
+        UI.notify(t('editor.created'), 'success');
+      }
+      WKEditor.markClean();
+      renderPage();
+    }
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

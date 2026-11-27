@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Revisões — Compêndio</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/wk.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    let ownerId = 'all';
+    let spaceId = 'all';
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const st = WK.get();
+
+      document.title = t('reviews.title') + ' · ' + t('brand');
+
+      // Fila derivada de lastReviewedAt + reviewEveryDays (mais o status "revisar").
+      const queue = Query.reviewQueue(st.pages).filter(function (row) {
+        if (ownerId !== 'all' && row.page.authorId !== ownerId) return false;
+        if (spaceId !== 'all' && row.page.spaceId !== spaceId) return false;
+        return true;
+      });
+      const overdue = queue.filter((row) => row.daysOverdue > 0);
+      const worst = overdue[0];
+
+      const kpis =
+        '<div class="grid gap-4 sm:grid-cols-3">' +
+        UI.kpiCard({ title: t('reviews.kpi.stale'), value: Query.staleCount(st.pages), icon: 'alert-triangle', accent: 'error', hint: t('reviews.kpi.staleHint') }) +
+        UI.kpiCard({ title: t('reviews.kpi.queue'), value: queue.length, icon: 'clock', accent: 'warning', hint: t('reviews.kpi.queueHint') }) +
+        UI.kpiCard({
+          title: t('reviews.kpi.worst'),
+          value: worst ? t('reviews.days', { count: worst.daysOverdue }) : '—',
+          icon: 'trending-down',
+          accent: 'info',
+          hint: worst ? esc(worst.page.title) : t('reviews.kpi.worstEmpty'),
+        }) +
+        '</div>';
+
+      const filters =
+        UI.filterSelect({
+          name: 'owner',
+          label: t('reviews.owner'),
+          value: ownerId,
+          options: [{ value: 'all', label: t('common.all') }].concat(st.members.map((m) => ({ value: m.id, label: m.name }))),
+        }) +
+        UI.filterSelect({
+          name: 'space',
+          label: t('reviews.space'),
+          value: spaceId,
+          options: [{ value: 'all', label: t('common.all') }].concat(st.spaces.map((s) => ({ value: s.id, label: s.name }))),
+        });
+
+      const table = queue.length
+        ? '<div class="surface-card overflow-hidden rounded-2xl border"><div class="overflow-x-auto">' +
+          '<table class="w-full min-w-[760px] text-left text-sm"><thead>' +
+          '<tr class="border-b border-themed text-xs tracking-wider text-muted uppercase">' +
+          '<th class="px-5 py-3 font-medium">' + t('reviews.page') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('reviews.space') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('reviews.owner') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('reviews.due') + '</th>' +
+          '<th class="px-5 py-3 font-medium">' + t('reviews.status') + '</th>' +
+          '<th class="px-5 py-3 text-right font-medium">' + t('common.actions') + '</th></tr></thead>' +
+          '<tbody class="divide-y divide-[color:var(--tx-border)]">' +
+          queue.map(function (row) {
+            const owner = Query.memberById(st.members, row.page.authorId);
+            const space = Query.spaceById(st.spaces, row.page.spaceId);
+            return '<tr class="hover:bg-gray-50 dark:hover:bg-white/5">' +
+              '<td class="px-5 py-3"><a href="app-pagina.html?id=' + row.page.id + '" class="font-medium text-heading hover:text-brand-600 dark:hover:text-brand-400">' + esc(row.page.title) + '</a>' +
+              '<p class="mt-0.5 text-xs text-muted">' + t('reviews.everyDays', { count: row.page.reviewEveryDays }) + '</p></td>' +
+              '<td class="px-5 py-3">' +
+              (space
+                ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium" style="color:' + esc(space.color) + '">' + icon(space.icon, { size: 13 }) + esc(space.name) + '</span>'
+                : '') +
+              '</td>' +
+              '<td class="px-5 py-3"><span class="inline-flex items-center gap-2">' +
+              UI.avatar({ src: owner && owner.avatar, name: owner && owner.name, size: 'xs' }) +
+              '<span class="text-body">' + esc(owner ? owner.name : '—') + '</span></span></td>' +
+              '<td class="px-5 py-3 text-muted">' + UI.fmtDate(row.dueAt) + '</td>' +
+              '<td class="px-5 py-3"><span class="flex flex-wrap items-center gap-1.5">' + UI.staleBadge(row.page, true) + UI.pagePill(row.page.status) + '</span></td>' +
+              '<td class="px-5 py-3 text-right">' +
+              '<button type="button" data-review="' + row.page.id + '" class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-themed px-3 text-xs font-medium text-body transition hover:bg-gray-50 dark:hover:bg-gray-800">' +
+              icon('check-circle', { size: 13 }) + t('reviews.markReviewed') + '</button></td></tr>';
+          }).join('') +
+          '</tbody></table></div></div>'
+        : UI.emptyState({ icon: 'check-circle', title: t('reviews.emptyTitle'), description: t('reviews.emptyDesc') });
+
+      document.getElementById('page').innerHTML =
+        UI.pageHeader({
+          title: t('reviews.title'),
+          subtitle: t('reviews.subtitle'),
+          crumbs: [{ label: t('appNav.dashboard'), href: 'app.html', icon: 'dashboard' }, { label: t('reviews.title') }],
+        }) +
+        kpis +
+        '<div class="mt-6">' + UI.filterBar({ children: filters }) + '</div>' +
+        table +
+        '<p class="mt-4 inline-flex items-center gap-2 text-xs text-muted">' + icon('info', { size: 14 }) + t('reviews.formulaHint') + '</p>';
+
+      const root = document.getElementById('page');
+      root.querySelector('[data-filter="owner"]').addEventListener('change', function () {
+        ownerId = this.value === 'all' ? 'all' : Number(this.value);
+        renderPage();
+      });
+      root.querySelector('[data-filter="space"]').addEventListener('change', function () {
+        spaceId = this.value === 'all' ? 'all' : Number(this.value);
+        renderPage();
+      });
+      root.querySelectorAll('[data-review]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          WK.markReviewed(Number(btn.getAttribute('data-review')));
+          UI.notify(UI.t('reviews.marked'), 'success');
+        });
+      });
+    };
+
+    WK.subscribe(function () {
+      if (typeof window.renderPage === 'function' && I18n.isReady()) window.renderPage();
+    });
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

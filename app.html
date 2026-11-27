@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Visão geral — Compêndio</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="https://cdn.jsdelivr.net/npm/apexcharts@3.49.1/dist/apexcharts.min.js"></script>
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/wk.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    let charts = [];
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const st = WK.get();
+      const pages = st.pages, spaces = st.spaces, comments = st.comments, members = st.members;
+
+      document.title = t('dashboard.title') + ' · ' + t('brand');
+
+      const drafts = Query.countByStatus(pages, 'rascunho');
+      const open = Query.openComments(comments).length;
+      const stale = Query.staleCount(pages);
+      const queue = Query.reviewQueue(pages).slice(0, 5);
+      const popular = Query.popularPages(pages, 5);
+      const latest = Query.recentlyUpdated(pages, 5);
+      const stats = Query.spaceStats(spaces, pages);
+      const maxPages = Math.max.apply(null, [1].concat(stats.map((s) => s.pages)));
+
+      const header = UI.pageHeader({
+        title: t('dashboard.title'),
+        subtitle: t('dashboard.subtitle'),
+        action:
+          '<a href="app-pagina.html" class="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white transition hover:bg-brand-600">' +
+          icon('plus', { size: 16 }) + t('pagesAdmin.new') + '</a>',
+      });
+
+      const kpis =
+        '<div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">' +
+        UI.kpiCard({ title: t('dashboard.kpi.pages'), value: pages.length, icon: 'file-text', accent: 'brand', hint: t('dashboard.kpi.pagesHint', { count: spaces.length }) }) +
+        UI.kpiCard({ title: t('dashboard.kpi.drafts'), value: drafts, icon: 'edit', accent: 'warning', hint: t('dashboard.kpi.draftsHint') }) +
+        UI.kpiCard({ title: t('dashboard.kpi.comments'), value: open, icon: 'message-circle', accent: 'info', hint: t('dashboard.kpi.commentsHint') }) +
+        UI.kpiCard({ title: t('dashboard.kpi.stale'), value: stale, icon: 'alert-triangle', accent: 'error', hint: t('dashboard.kpi.staleHint') }) +
+        '</div>';
+
+      const chartsRow =
+        '<div class="mt-6 grid gap-6 xl:grid-cols-3">' +
+        '<div class="surface-card rounded-2xl border p-5 shadow-theme-sm md:p-6 xl:col-span-2">' +
+        '<div class="flex flex-wrap items-center justify-between gap-3"><h2 class="text-base font-semibold text-heading">' + t('dashboard.charts.views') + '</h2>' +
+        '<span class="text-xs text-muted">' + t('dashboard.charts.lastMonths', { count: 8 }) + '</span></div>' +
+        '<div class="mt-4" id="chart-views"></div></div>' +
+        '<div class="surface-card rounded-2xl border p-5 shadow-theme-sm md:p-6">' +
+        '<h2 class="text-base font-semibold text-heading">' + t('dashboard.charts.edits') + '</h2>' +
+        '<div class="mt-4" id="chart-edits"></div></div></div>';
+
+      const bySpace =
+        '<div class="surface-card rounded-2xl border p-5 shadow-theme-sm md:p-6">' +
+        '<div class="flex items-center justify-between"><h2 class="text-base font-semibold text-heading">' + t('dashboard.bySpace.title') + '</h2>' +
+        '<a href="app-espacos.html" class="text-xs font-medium text-brand-600 dark:text-brand-400">' + t('common.viewAll') + '</a></div>' +
+        '<ul class="mt-5 space-y-4">' +
+        stats.map((row) =>
+          '<li><div class="flex items-center justify-between gap-2 text-sm">' +
+          '<span class="inline-flex items-center gap-2 truncate text-body">' +
+          '<span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-white" style="background-color:' + esc(row.space.color) + '">' + icon(row.space.icon, { size: 13 }) + '</span>' +
+          esc(row.space.name) + '</span>' +
+          '<span class="shrink-0 font-medium text-heading">' + row.pages + '</span></div>' +
+          '<div class="mt-2 h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800">' +
+          '<div class="h-full rounded-full" style="width:' + (row.pages / maxPages) * 100 + '%;background-color:' + esc(row.space.color) + '"></div></div>' +
+          '<p class="mt-1 text-xs text-muted">' + t('dashboard.bySpace.views', { count: row.views, formatted: UI.fmtNumber(row.views) }) +
+          (row.stale > 0 ? ' · ' + t('dashboard.bySpace.stale', { count: row.stale }) : '') + '</p></li>'
+        ).join('') +
+        '</ul></div>';
+
+      const popularCard =
+        '<div class="surface-card rounded-2xl border p-5 shadow-theme-sm md:p-6">' +
+        '<h2 class="text-base font-semibold text-heading">' + t('dashboard.popular') + '</h2>' +
+        '<ul class="mt-4 divide-y divide-[color:var(--tx-border)]">' +
+        popular.map((page) => {
+          const space = Query.spaceById(spaces, page.spaceId);
+          return '<li class="flex items-center justify-between gap-3 py-3">' +
+            '<a href="app-pagina.html?id=' + page.id + '" class="min-w-0">' +
+            '<p class="truncate text-sm font-medium text-heading">' + esc(page.title) + '</p>' +
+            '<p class="truncate text-xs text-muted">' + esc(space ? space.name : '') + '</p></a>' +
+            '<span class="shrink-0 text-xs text-muted">' + UI.fmtNumber(page.views) + '</span></li>';
+        }).join('') +
+        '</ul></div>';
+
+      const recentCard =
+        '<div class="surface-card rounded-2xl border p-5 shadow-theme-sm md:p-6">' +
+        '<div class="flex items-center justify-between"><h2 class="text-base font-semibold text-heading">' + t('dashboard.recent') + '</h2>' +
+        '<a href="app-paginas.html" class="text-xs font-medium text-brand-600 dark:text-brand-400">' + t('common.viewAll') + '</a></div>' +
+        '<ul class="mt-4 divide-y divide-[color:var(--tx-border)]">' +
+        latest.map((page) => {
+          const author = Query.memberById(members, page.authorId);
+          return '<li class="flex items-center gap-3 py-3">' +
+            UI.avatar({ src: author && author.avatar, name: author && author.name, size: 'xs' }) +
+            '<a href="app-pagina.html?id=' + page.id + '" class="min-w-0 flex-1">' +
+            '<p class="truncate text-sm font-medium text-heading">' + esc(page.title) + '</p>' +
+            '<p class="truncate text-xs text-muted">' + UI.fmtDate(page.updatedAt) + ' · ' + esc(author ? author.name : '') + '</p></a>' +
+            UI.pagePill(page.status) + '</li>';
+        }).join('') +
+        '</ul></div>';
+
+      const queueTable =
+        '<div class="surface-card mt-6 rounded-2xl border p-5 shadow-theme-sm md:p-6">' +
+        '<div class="flex items-center justify-between"><h2 class="text-base font-semibold text-heading">' + t('dashboard.reviewQueue') + '</h2>' +
+        '<a href="app-revisoes.html" class="text-xs font-medium text-brand-600 dark:text-brand-400">' + t('common.viewAll') + '</a></div>' +
+        '<div class="mt-4 overflow-x-auto"><table class="w-full min-w-[560px] text-sm"><thead>' +
+        '<tr class="border-b border-themed text-left text-xs tracking-wider text-muted uppercase">' +
+        '<th class="py-2 pr-4 font-medium">' + t('reviews.page') + '</th>' +
+        '<th class="py-2 pr-4 font-medium">' + t('reviews.space') + '</th>' +
+        '<th class="py-2 pr-4 font-medium">' + t('reviews.owner') + '</th>' +
+        '<th class="py-2 pr-4 font-medium">' + t('reviews.status') + '</th>' +
+        '<th class="py-2 text-right font-medium">' + t('reviews.overdue') + '</th></tr></thead>' +
+        '<tbody class="divide-y divide-[color:var(--tx-border)]">' +
+        (queue.length
+          ? queue.map((row) => {
+              const author = Query.memberById(members, row.page.authorId);
+              const space = Query.spaceById(spaces, row.page.spaceId);
+              return '<tr><td class="py-3 pr-4">' +
+                '<a href="app-pagina.html?id=' + row.page.id + '" class="font-medium text-heading hover:text-brand-600">' + esc(row.page.title) + '</a></td>' +
+                '<td class="py-3 pr-4 text-muted">' + esc(space ? space.name : '') + '</td>' +
+                '<td class="py-3 pr-4 text-body">' + esc(author ? author.name : '—') + '</td>' +
+                '<td class="py-3 pr-4">' + UI.staleBadge(row.page, true) + '</td>' +
+                '<td class="py-3 text-right text-muted">' + (row.daysOverdue > 0 ? t('reviews.days', { count: row.daysOverdue }) : '—') + '</td></tr>';
+            }).join('')
+          : '<tr><td colspan="5" class="py-6 text-center text-muted">' + t('reviews.emptyTitle') + '</td></tr>') +
+        '</tbody></table></div></div>';
+
+      document.getElementById('page').innerHTML =
+        header + kpis + chartsRow +
+        '<div class="mt-6 grid gap-6 xl:grid-cols-3">' + bySpace + popularCard + recentCard + '</div>' +
+        queueTable +
+        '<p class="mt-6 text-xs text-muted">' + t('dashboard.totalViews', { formatted: UI.fmtNumber(Query.totalViews(pages)) }) + '</p>';
+
+      renderCharts();
+    };
+
+    function renderCharts() {
+      if (typeof ApexCharts === 'undefined') return;
+      charts.forEach((c) => c.destroy());
+      charts = [];
+
+      const t = UI.t;
+      const dark = UIState.get().darkMode;
+      const fg = dark ? '#98a2b3' : '#667085';
+      const grid = dark ? '#1f2937' : '#e4e7ec';
+      const common = {
+        chart: { fontFamily: 'Outfit, sans-serif', foreColor: fg, toolbar: { show: false }, zoom: { enabled: false } },
+        colors: ['#465fff', '#12b76a', '#f79009', '#f04438', '#0ba5ec'],
+        grid: { borderColor: grid, strokeDashArray: 4 },
+        tooltip: { theme: dark ? 'dark' : 'light' },
+        legend: { labels: { colors: fg } },
+        dataLabels: { enabled: false },
+        stroke: { curve: 'smooth', width: 2 },
+      };
+
+      const viewsEl = document.getElementById('chart-views');
+      if (viewsEl) {
+        const c = new ApexCharts(viewsEl, Object.assign({}, common, {
+          chart: Object.assign({}, common.chart, { type: 'area', height: 300 }),
+          series: [{ name: t('dashboard.charts.viewsSeries'), data: Data.VIEWS_SERIES.map((p) => p.value) }],
+          xaxis: { categories: Data.VIEWS_SERIES.map((p) => p.label) },
+          yaxis: { labels: { formatter: (v) => UI.fmtCompact(v) } },
+          fill: { type: 'gradient', gradient: { opacityFrom: 0.4, opacityTo: 0.05 } },
+        }));
+        c.render();
+        charts.push(c);
+      }
+
+      const editsEl = document.getElementById('chart-edits');
+      if (editsEl) {
+        const c = new ApexCharts(editsEl, Object.assign({}, common, {
+          chart: Object.assign({}, common.chart, { type: 'bar', height: 300 }),
+          series: [{ name: t('dashboard.charts.editsSeries'), data: Data.EDITS_SERIES.map((p) => p.value) }],
+          xaxis: { categories: Data.EDITS_SERIES.map((p) => p.label) },
+          plotOptions: { bar: { borderRadius: 6, columnWidth: '55%' } },
+        }));
+        c.render();
+        charts.push(c);
+      }
+    }
+
+    window.onThemeChange = renderCharts;
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

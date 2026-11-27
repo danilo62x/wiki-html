@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Páginas — Compêndio</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/wk.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    let search = '';
+    let spaceId = 'all';
+    let status = 'all';
+    let authorId = 'all';
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const st = WK.get();
+
+      document.title = t('pagesAdmin.title') + ' · ' + t('brand');
+
+      const header = UI.pageHeader({
+        title: t('pagesAdmin.title'),
+        subtitle: t('pagesAdmin.subtitle'),
+        crumbs: [{ label: t('appNav.dashboard'), href: 'app.html', icon: 'dashboard' }, { label: t('pagesAdmin.title') }],
+        action:
+          '<a href="app-pagina.html" class="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white transition hover:bg-brand-600">' +
+          icon('plus', { size: 16 }) + t('pagesAdmin.new') + '</a>',
+      });
+
+      const filters =
+        UI.filterSelect({
+          name: 'space',
+          label: t('pagesAdmin.space'),
+          value: spaceId,
+          options: [{ value: 'all', label: t('common.all') }].concat(st.spaces.map((s) => ({ value: s.id, label: s.name }))),
+        }) +
+        UI.filterSelect({
+          name: 'status',
+          label: t('common.status'),
+          value: status,
+          options: [{ value: 'all', label: t('common.all') }].concat(
+            ['rascunho', 'publicada', 'revisar'].map((s) => ({ value: s, label: t('pageStatuses.' + s) }))
+          ),
+        }) +
+        UI.filterSelect({
+          name: 'author',
+          label: t('pagesAdmin.author'),
+          value: authorId,
+          options: [{ value: 'all', label: t('common.all') }].concat(st.members.map((m) => ({ value: m.id, label: m.name }))),
+        });
+
+      document.getElementById('page').innerHTML =
+        header +
+        UI.filterBar({ search: true, searchValue: search, searchPlaceholder: t('pagesAdmin.searchPlaceholder'), children: filters }) +
+        '<div id="results"></div>';
+
+      const bar = document.querySelector('[data-filter-search]').closest('.surface-card');
+      bar.querySelector('[data-filter-search]').addEventListener('input', function () {
+        search = this.value;
+        renderResults();
+      });
+      bar.querySelector('[data-filter="space"]').addEventListener('change', function () {
+        spaceId = this.value === 'all' ? 'all' : Number(this.value);
+        renderResults();
+      });
+      bar.querySelector('[data-filter="status"]').addEventListener('change', function () {
+        status = this.value;
+        renderResults();
+      });
+      bar.querySelector('[data-filter="author"]').addEventListener('change', function () {
+        authorId = this.value === 'all' ? 'all' : Number(this.value);
+        renderResults();
+      });
+
+      renderResults();
+    };
+
+    function handleMove(id, parentId, index) {
+      const before = WK.get().pages;
+      const page = Query.pageById(before, id);
+      const parent = parentId !== null ? Query.pageById(before, parentId) : null;
+      WK.movePage(id, parentId, index);
+      UI.notify(
+        parent
+          ? UI.t('pagesAdmin.movedInto', { title: page ? page.title : '', parent: parent.title })
+          : UI.t('pagesAdmin.reordered', { title: page ? page.title : '' })
+      );
+    }
+
+    function renderResults() {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const st = WK.get();
+      const pages = st.pages, spaces = st.spaces, members = st.members;
+      const results = document.getElementById('results');
+      if (!results) return;
+
+      // Com filtro ativo a hierarquia não ajuda: mostramos a lista achatada.
+      const filtering = search.trim() !== '' || status !== 'all' || authorId !== 'all';
+
+      if (filtering) {
+        const rows = Query.filterPages(pages, { search, spaceId, status, authorId });
+        results.innerHTML =
+          '<div class="surface-card overflow-hidden rounded-2xl border">' +
+          '<div class="border-b border-themed px-5 py-3 text-sm text-muted">' + t('pagesAdmin.count', { count: rows.length }) + '</div>' +
+          (rows.length
+            ? '<ul class="divide-y divide-[color:var(--tx-border)]">' +
+              rows.map((page) => {
+                const space = Query.spaceById(spaces, page.spaceId);
+                const parent = page.parentId !== null ? Query.pageById(pages, page.parentId) : undefined;
+                const author = Query.memberById(members, page.authorId);
+                return '<li class="flex flex-wrap items-center gap-3 px-5 py-3">' +
+                  '<a href="app-pagina.html?id=' + page.id + '" class="min-w-0 flex-1">' +
+                  '<p class="truncate text-sm font-medium text-heading">' + esc(page.title) + '</p>' +
+                  '<p class="truncate text-xs text-muted">' + esc(space ? space.name : '') +
+                  (parent ? ' · ' + esc(parent.title) : '') + ' · ' + esc(author ? author.name : '') + ' · ' + UI.fmtDate(page.updatedAt) + '</p></a>' +
+                  UI.staleBadge(page) + UI.pagePill(page.status) + '</li>';
+              }).join('') +
+              '</ul>'
+            : UI.emptyState({ icon: 'search', title: t('pagesAdmin.emptyTitle'), description: t('pagesAdmin.emptyDesc') })) +
+          '</div>';
+        return;
+      }
+
+      const visibleSpaces = spaceId === 'all' ? spaces : spaces.filter((s) => s.id === spaceId);
+      results.innerHTML =
+        '<div class="space-y-6">' +
+        visibleSpaces.map((space) => {
+          const count = pages.filter((p) => p.spaceId === space.id).length;
+          return '<section class="surface-card rounded-2xl border p-5">' +
+            '<div class="mb-4 flex flex-wrap items-center justify-between gap-3">' +
+            '<h2 class="inline-flex items-center gap-2 text-base font-semibold text-heading">' +
+            '<span class="flex h-8 w-8 items-center justify-center rounded-lg text-white" style="background-color:' + esc(space.color) + '">' + icon(space.icon, { size: 16 }) + '</span>' +
+            esc(space.name) + '</h2>' +
+            '<span class="text-xs text-muted">' + t('spaces.pageCount', { count: count }) + '</span></div>' +
+            '<div data-tree="' + space.id + '"></div></section>';
+        }).join('') +
+        '</div>';
+
+      visibleSpaces.forEach((space) => {
+        const container = results.querySelector('[data-tree="' + space.id + '"]');
+        UI.mountPageTree(container, {
+          pages: pages.filter((p) => p.spaceId === space.id),
+          spaceId: space.id,
+          draggable: true,
+          showStatus: true,
+          onMove: handleMove,
+          linkTo: (p) => 'app-pagina.html?id=' + p.id,
+          emptyLabel: t('pagesAdmin.emptySpace'),
+        });
+      });
+    }
+
+    // Re-renderiza só a lista a cada mutação (mantém o foco na busca).
+    WK.subscribe(function () {
+      if (I18n.isReady()) renderResults();
+    });
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Espaço — Compêndio</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/wk.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="public">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const SLUG = new URLSearchParams(window.location.search).get('slug') || '';
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const content = WK.publicContent();
+      const spaces = content.spaces;
+      const pages = content.pages;
+      const page = document.getElementById('page');
+      const space = Query.spaceBySlug(spaces, SLUG);
+
+      if (!space) {
+        document.title = t('space.notFoundTitle') + ' · ' + t('brand');
+        page.innerHTML =
+          '<div class="mx-auto max-w-3xl px-4 py-20">' +
+          UI.emptyState({
+            icon: 'folder',
+            title: t('space.notFoundTitle'),
+            description: t('space.notFoundDesc'),
+            action: '<a href="index.html" class="inline-flex h-11 items-center gap-2 rounded-lg bg-brand-500 px-5 text-sm font-medium text-white">' + icon('arrow-right', { size: 16 }) + t('space.backHome') + '</a>',
+          }) +
+          '</div>';
+        return;
+      }
+
+      document.title = space.name + ' · ' + t('brand');
+
+      const spacePages = pages.filter((p) => p.spaceId === space.id);
+      const recent = Query.recentlyUpdated(spacePages, 4);
+      const popular = Query.popularPages(spacePages, 3);
+      const views = spacePages.reduce((sum, p) => sum + p.views, 0);
+
+      const header =
+        UI.breadcrumb([{ label: t('nav.home'), href: 'index.html' }, { label: space.name }]) +
+        '<img src="' + esc(Data.wkImage('capa-' + space.slug, 1440, 360)) + '" alt="" loading="lazy" class="mt-6 h-40 w-full rounded-2xl object-cover sm:h-48"/>' +
+        '<header class="mt-6 flex flex-col gap-5 sm:flex-row sm:items-start">' +
+        '<span class="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl text-white" style="background-color:' + esc(space.color) + '">' + icon(space.icon, { size: 30 }) + '</span>' +
+        '<div class="min-w-0"><div class="flex flex-wrap items-center gap-3">' +
+        '<h1 class="font-bold text-heading text-title-sm">' + esc(space.name) + '</h1>' + UI.visibilityPill(space.visibility) + '</div>' +
+        '<p class="mt-3 max-w-3xl text-muted">' + esc(space.description) + '</p>' +
+        '<p class="mt-3 flex flex-wrap items-center gap-4 text-xs text-muted">' +
+        '<span class="inline-flex items-center gap-1">' + icon('file-text', { size: 13 }) + t('spaces.pageCount', { count: spacePages.length }) + '</span>' +
+        '<span class="inline-flex items-center gap-1">' + icon('eye', { size: 13 }) + t('space.totalViews', { count: views, formatted: UI.fmtNumber(views) }) + '</span>' +
+        '</p></div></header>';
+
+      const body =
+        '<div class="mt-10 grid gap-8 lg:grid-cols-3">' +
+        '<section class="lg:col-span-2">' +
+        '<h2 class="text-base font-semibold text-heading">' + t('space.tree') + '</h2>' +
+        '<p class="mt-1 text-sm text-muted">' + t('space.treeHint') + '</p>' +
+        '<div class="surface-card mt-4 rounded-2xl border p-4"><div id="tree"></div></div>' +
+        '</section>' +
+        '<aside class="space-y-8"><div>' +
+        '<h2 class="text-base font-semibold text-heading">' + t('space.recent') + '</h2>' +
+        '<ul class="mt-4 space-y-3">' + recent.map((p) => '<li>' + UI.pageCard(p, undefined, false) + '</li>').join('') + '</ul></div>' +
+        (popular.length
+          ? '<div class="surface-card rounded-2xl border p-5"><h2 class="text-base font-semibold text-heading">' + t('space.popular') + '</h2>' +
+            '<ul class="mt-3 space-y-2">' +
+            popular.map((p) =>
+              '<li><a href="pagina.html?slug=' + encodeURIComponent(p.slug) + '" class="flex items-center justify-between gap-3 py-1.5 text-sm text-body hover:text-brand-600 dark:hover:text-brand-400">' +
+              '<span class="truncate">' + esc(p.title) + '</span><span class="shrink-0 text-xs text-muted">' + UI.fmtNumber(p.views) + '</span></a></li>'
+            ).join('') +
+            '</ul></div>'
+          : '') +
+        '</aside></div>';
+
+      page.innerHTML = '<div class="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">' + header + body + '</div>';
+
+      if (spacePages.length === 0) {
+        document.getElementById('tree').innerHTML = '<p class="px-2 py-6 text-sm text-muted">' + t('space.empty') + '</p>';
+      } else {
+        UI.mountPageTree(document.getElementById('tree'), {
+          pages: spacePages,
+          spaceId: space.id,
+          linkTo: (p) => 'pagina.html?slug=' + encodeURIComponent(p.slug),
+          emptyLabel: t('space.empty'),
+        });
+      }
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

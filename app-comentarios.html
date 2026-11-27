@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Comentários — Compêndio</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/wk.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    let search = '';
+    let status = 'open';
+    let pageFilter = 'all';
+    let replyingId = null;
+
+    window.renderPage = function () {
+      const t = UI.t;
+      const st = WK.get();
+
+      document.title = t('comments.title') + ' · ' + t('brand');
+
+      // Só as páginas que já receberam comentário entram no filtro.
+      const ids = [];
+      st.comments.forEach((c) => {
+        if (ids.indexOf(c.pageId) === -1) ids.push(c.pageId);
+      });
+      const commented = ids.map((id) => Query.pageById(st.pages, id)).filter(Boolean);
+
+      const filters =
+        UI.filterSelect({
+          name: 'status',
+          label: t('common.status'),
+          value: status,
+          options: [
+            { value: 'all', label: t('common.all') },
+            { value: 'open', label: t('comments.open') },
+            { value: 'resolved', label: t('comments.resolved') },
+          ],
+        }) +
+        UI.filterSelect({
+          name: 'page',
+          label: t('comments.page'),
+          value: pageFilter,
+          options: [{ value: 'all', label: t('common.all') }].concat(commented.map((p) => ({ value: p.id, label: p.title }))),
+        });
+
+      document.getElementById('page').innerHTML =
+        UI.pageHeader({
+          title: t('comments.title'),
+          subtitle: t('comments.subtitle', { count: Query.openComments(st.comments).length }),
+          crumbs: [{ label: t('appNav.dashboard'), href: 'app.html', icon: 'dashboard' }, { label: t('comments.title') }],
+        }) +
+        UI.filterBar({ search: true, searchValue: search, searchPlaceholder: t('comments.searchPlaceholder'), children: filters }) +
+        '<div id="results"></div>';
+
+      const bar = document.querySelector('[data-filter-search]').closest('.surface-card');
+      bar.querySelector('[data-filter-search]').addEventListener('input', function () {
+        search = this.value;
+        renderResults();
+      });
+      bar.querySelector('[data-filter="status"]').addEventListener('change', function () {
+        status = this.value;
+        renderResults();
+      });
+      bar.querySelector('[data-filter="page"]').addEventListener('change', function () {
+        pageFilter = this.value === 'all' ? 'all' : Number(this.value);
+        renderResults();
+      });
+
+      renderResults();
+    };
+
+    function renderResults() {
+      const t = UI.t;
+      const st = WK.get();
+      const results = document.getElementById('results');
+      if (!results) return;
+
+      const term = search.trim().toLowerCase();
+      const threads = Query.commentThreads(st.comments).filter(function (thread) {
+        if (status === 'open' && thread.comment.resolved) return false;
+        if (status === 'resolved' && !thread.comment.resolved) return false;
+        if (pageFilter !== 'all' && thread.comment.pageId !== pageFilter) return false;
+        if (!term) return true;
+        const body = [thread.comment.body].concat(thread.replies.map((r) => r.body)).join(' ').toLowerCase();
+        const target = Query.pageById(st.pages, thread.comment.pageId);
+        const title = target ? target.title.toLowerCase() : '';
+        return body.indexOf(term) !== -1 || title.indexOf(term) !== -1;
+      });
+
+      if (threads.length === 0) {
+        results.innerHTML = UI.emptyState({
+          icon: 'message-circle',
+          title: t('comments.emptyTitle'),
+          description: t('comments.emptyDesc'),
+        });
+        return;
+      }
+
+      results.innerHTML =
+        '<div class="space-y-4">' +
+        threads.map(function (thread) {
+          const target = Query.pageById(st.pages, thread.comment.pageId);
+          return UI.commentThread({
+            comment: thread.comment,
+            replies: thread.replies,
+            members: st.members,
+            pageTitle: target ? target.title : undefined,
+            pageHref: target ? 'app-pagina.html?id=' + target.id : undefined,
+            replying: replyingId === thread.comment.id,
+          });
+        }).join('') +
+        '</div>';
+
+      results.querySelectorAll('[data-comment]').forEach(function (card) {
+        const id = Number(card.getAttribute('data-comment'));
+        const thread = threads.find((th) => th.comment.id === id);
+
+        card.querySelector('[data-comment-reply]').addEventListener('click', function () {
+          replyingId = replyingId === id ? null : id;
+          renderResults();
+        });
+        card.querySelector('[data-comment-resolve]').addEventListener('click', function () {
+          const wasResolved = thread.comment.resolved;
+          WK.toggleResolved(id);
+          UI.notify(t(wasResolved ? 'comments.reopened' : 'comments.resolvedMsg'), 'success');
+        });
+        card.querySelector('[data-comment-remove]').addEventListener('click', function () {
+          WK.removeComment(id);
+          UI.notify(t('comments.removed'), 'success');
+        });
+
+        const send = card.querySelector('[data-reply-send]');
+        if (send)
+          send.addEventListener('click', function () {
+            const body = card.querySelector('[data-reply-body]').value.trim();
+            if (!body) return;
+            replyingId = null;
+            WK.addComment({ pageId: thread.comment.pageId, authorId: 1, body: body, parentId: id, anchorBlock: null });
+            UI.notify(t('comments.replied'), 'success');
+          });
+        const cancel = card.querySelector('[data-reply-cancel]');
+        if (cancel)
+          cancel.addEventListener('click', function () {
+            replyingId = null;
+            renderResults();
+          });
+      });
+    }
+
+    // Re-renderiza só a lista a cada mutação (mantém o foco na busca).
+    WK.subscribe(function () {
+      if (I18n.isReady()) renderResults();
+    });
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

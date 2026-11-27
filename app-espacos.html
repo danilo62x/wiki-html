@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Espaços — Compêndio</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/wk.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const ICONS = ['package', 'help', 'layers', 'users', 'folder', 'shield', 'rocket', 'store', 'globe', 'zap'];
+    const COLORS = ['#465fff', '#12b76a', '#f79009', '#f04438', '#0ba5ec', '#7592ff', '#9333ea', '#0f766e'];
+    const EMPTY = { name: '', slug: '', description: '', icon: 'folder', color: '#465fff', visibility: 'interno' };
+
+    let editing = null;
+    let form = Object.assign({}, EMPTY);
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const st = WK.get();
+
+      document.title = t('spaces.title') + ' · ' + t('brand');
+
+      const header = UI.pageHeader({
+        title: t('spaces.title'),
+        subtitle: t('spaces.subtitle'),
+        crumbs: [{ label: t('appNav.dashboard'), href: 'app.html', icon: 'dashboard' }, { label: t('spaces.title') }],
+        action:
+          '<button type="button" data-new class="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white transition hover:bg-brand-600">' +
+          icon('plus', { size: 16 }) + t('spaces.new') + '</button>',
+      });
+
+      const cards = st.spaces.length
+        ? '<div class="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">' +
+          st.spaces.map((space) => {
+            const spacePages = st.pages.filter((p) => p.spaceId === space.id);
+            const stale = Query.staleCount(spacePages);
+            const views = spacePages.reduce((sum, p) => sum + p.views, 0);
+            return '<div class="surface-card flex flex-col rounded-2xl border p-5">' +
+              '<div class="flex items-start justify-between gap-3">' +
+              '<span class="flex h-12 w-12 items-center justify-center rounded-xl text-white" style="background-color:' + esc(space.color) + '">' + icon(space.icon, { size: 22 }) + '</span>' +
+              UI.visibilityPill(space.visibility) + '</div>' +
+              '<h3 class="mt-4 text-lg font-semibold text-heading">' + esc(space.name) + '</h3>' +
+              '<p class="mt-1 text-xs text-muted">espaco.html?slug=' + esc(space.slug) + '</p>' +
+              '<p class="mt-3 line-clamp-3 flex-1 text-sm text-muted">' + esc(space.description) + '</p>' +
+              '<dl class="mt-4 grid grid-cols-3 gap-2 text-center">' +
+              '<div class="rounded-lg border border-themed py-2"><dt class="text-[11px] tracking-wider text-muted uppercase">' + t('spaces.pages') + '</dt>' +
+              '<dd class="text-sm font-semibold text-heading">' + spacePages.length + '</dd></div>' +
+              '<div class="rounded-lg border border-themed py-2"><dt class="text-[11px] tracking-wider text-muted uppercase">' + t('spaces.views') + '</dt>' +
+              '<dd class="text-sm font-semibold text-heading">' + UI.fmtNumber(views) + '</dd></div>' +
+              '<div class="rounded-lg border border-themed py-2"><dt class="text-[11px] tracking-wider text-muted uppercase">' + t('spaces.stale') + '</dt>' +
+              '<dd class="text-sm font-semibold ' + (stale > 0 ? 'text-error-500' : 'text-heading') + '">' + stale + '</dd></div></dl>' +
+              '<div class="mt-4 flex items-center gap-2 border-t border-themed pt-4">' +
+              '<button type="button" data-edit="' + space.id + '" class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-themed px-3 text-xs font-medium text-body transition hover:bg-gray-50 dark:hover:bg-gray-800">' +
+              icon('edit', { size: 13 }) + t('common.edit') + '</button>' +
+              '<a href="espaco.html?slug=' + encodeURIComponent(space.slug) + '" class="inline-flex h-9 items-center gap-1.5 rounded-lg border border-themed px-3 text-xs font-medium text-body transition hover:bg-gray-50 dark:hover:bg-gray-800">' +
+              icon('eye', { size: 13 }) + t('spaces.view') + '</a>' +
+              '<button type="button" data-remove="' + space.id + '" class="ml-auto inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-muted transition hover:text-error-500">' +
+              icon('trash', { size: 13 }) + t('common.remove') + '</button></div></div>';
+          }).join('') +
+          '</div>'
+        : UI.emptyState({ icon: 'folder', title: t('spaces.emptyTitle'), description: t('spaces.emptyDesc') });
+
+      document.getElementById('page').innerHTML = header + cards + '<div id="modal-host"></div>';
+
+      const page = document.getElementById('page');
+      page.querySelector('[data-new]').addEventListener('click', function () {
+        editing = null;
+        form = Object.assign({}, EMPTY);
+        openForm();
+      });
+      page.querySelectorAll('[data-edit]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const space = Query.spaceById(WK.get().spaces, Number(btn.getAttribute('data-edit')));
+          if (!space) return;
+          editing = space;
+          form = {
+            name: space.name,
+            slug: space.slug,
+            description: space.description,
+            icon: space.icon,
+            color: space.color,
+            visibility: space.visibility,
+          };
+          openForm();
+        });
+      });
+      page.querySelectorAll('[data-remove]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          WK.removeSpace(Number(btn.getAttribute('data-remove')));
+          UI.notify(UI.t('spaces.removed'), 'success');
+          renderPage();
+        });
+      });
+    };
+
+    function formBody() {
+      const t = UI.t, icon = UI.icon, esc = UI.esc;
+      const input = 'focus-ring h-10 w-full rounded-lg border border-themed bg-transparent px-3 text-sm text-body';
+      const label = 'mb-1.5 block text-sm font-medium text-heading';
+
+      return (
+        '<div class="space-y-4">' +
+        '<div class="grid gap-4 sm:grid-cols-2">' +
+        '<div><label class="' + label + '">' + t('spaces.form.name') + '</label>' +
+        '<input data-form="name" value="' + esc(form.name) + '" class="' + input + '"/></div>' +
+        '<div><label class="' + label + '">' + t('spaces.form.slug') + '</label>' +
+        '<input data-form="slug" value="' + esc(form.slug) + '" class="' + input + '"/></div></div>' +
+        '<div><label class="' + label + '">' + t('spaces.form.description') + '</label>' +
+        '<textarea data-form="description" rows="3" class="focus-ring w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-body">' + esc(form.description) + '</textarea></div>' +
+        '<div><label class="' + label + '">' + t('spaces.form.icon') + '</label><div class="flex flex-wrap gap-2">' +
+        ICONS.map((ic) =>
+          '<button type="button" data-icon="' + ic + '" class="flex h-10 w-10 items-center justify-center rounded-lg border transition ' +
+          (form.icon === ic ? 'border-brand-500 text-brand-500' : 'border-themed text-muted hover:text-body') + '">' + icon(ic, { size: 18 }) + '</button>'
+        ).join('') +
+        '</div></div>' +
+        '<div><label class="' + label + '">' + t('spaces.form.color') + '</label><div class="flex flex-wrap gap-2">' +
+        COLORS.map((color) =>
+          '<button type="button" data-color="' + color + '" aria-label="' + color + '" class="h-9 w-9 rounded-lg border-2 transition ' +
+          (form.color === color ? 'border-heading' : 'border-transparent') + '" style="background-color:' + color + '"></button>'
+        ).join('') +
+        '</div></div>' +
+        '<div><label class="' + label + '">' + t('spaces.form.visibility') + '</label>' +
+        '<select data-form="visibility" class="' + input + '">' +
+        '<option value="publico"' + (form.visibility === 'publico' ? ' selected' : '') + '>' + t('visibility.publico') + '</option>' +
+        '<option value="interno"' + (form.visibility === 'interno' ? ' selected' : '') + '>' + t('visibility.interno') + '</option>' +
+        '</select><p class="mt-1.5 text-xs text-muted">' + t('spaces.form.visibilityHint') + '</p></div>' +
+        '</div>'
+      );
+    }
+
+    function openForm() {
+      const t = UI.t;
+      const host = document.getElementById('modal-host');
+      host.innerHTML = UI.modal('space-modal', {
+        title: editing ? t('spaces.editTitle') : t('spaces.newTitle'),
+        subtitle: t('spaces.formHint'),
+        size: 'lg',
+        body: formBody(),
+        footer:
+          '<button type="button" data-modal-close class="h-10 rounded-lg border border-themed px-4 text-sm font-medium text-body">' + t('common.cancel') + '</button>' +
+          '<button type="button" data-submit class="h-10 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white transition hover:bg-brand-600">' + t('common.save') + '</button>',
+      });
+      bindForm();
+      UI.openModal('space-modal');
+    }
+
+    function bindForm() {
+      const modal = document.getElementById('space-modal');
+      const body = modal.querySelector('[data-modal-body]');
+
+      body.addEventListener('input', function (e) {
+        const el = e.target.closest('[data-form]');
+        if (!el) return;
+        const field = el.getAttribute('data-form');
+        if (field === 'name') {
+          form.name = el.value;
+          if (!form.slug) form.slug = Query.slugify(el.value);
+        } else if (field === 'slug') {
+          form.slug = Query.slugify(el.value);
+        } else {
+          form[field] = el.value;
+        }
+      });
+      body.addEventListener('change', function (e) {
+        const el = e.target.closest('[data-form="visibility"]');
+        if (el) form.visibility = el.value;
+      });
+      body.addEventListener('click', function (e) {
+        const ic = e.target.closest('[data-icon]');
+        if (ic) {
+          form.icon = ic.getAttribute('data-icon');
+          body.innerHTML = formBody();
+          return;
+        }
+        const color = e.target.closest('[data-color]');
+        if (color) {
+          form.color = color.getAttribute('data-color');
+          body.innerHTML = formBody();
+        }
+      });
+
+      modal.querySelector('[data-submit]').addEventListener('click', function () {
+        const payload = Object.assign({}, form, { slug: form.slug || Query.slugify(form.name) });
+        if (editing) {
+          WK.updateSpace(editing.id, payload);
+          UI.notify(UI.t('spaces.updated'), 'success');
+        } else {
+          WK.addSpace(payload);
+          UI.notify(UI.t('spaces.created'), 'success');
+        }
+        UI.closeModal('space-modal');
+        renderPage();
+      });
+    }
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>
